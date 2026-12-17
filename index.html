@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>視線ゲーム 👀 ぱくぱくフライト</title>
+
+  <!-- 顔認識（MediaPipe）用のライブラリ -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+      text-align: center;
+      background-color: #e0f7fa;
+      margin: 0;
+      padding: 12px 14px 20px;
+      color: #263238;
+      overflow-y: auto;
+    }
+
+    h1 { font-size: 26px; color: #00796b; margin: 2px 0; }
+    #subtitle { font-size: 16px; color: #004d40; margin-bottom: 8px; }
+
+    /* ゲーム画面上部コントロールバー */
+    #hud-bar {
+      max-width: 800px;
+      margin: 0 auto 8px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #fff;
+      padding: 8px 12px;
+      border-radius: 14px;
+      box-shadow: 0 2px 8px rgba(0, 77, 64, 0.12);
+    }
+    .meter-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 220px;
+    }
+    #gaze-dir-label {
+      font-size: 13px;
+      font-weight: bold;
+      color: #00796b;
+      min-width: 96px;
+      text-align: left;
+    }
+    #gaze-meter-wrap {
+      flex: 1;
+      max-width: 220px;
+      height: 16px;
+      background: #e0f2f1;
+      border-radius: 8px;
+      border: 1px solid #80cbc4;
+      position: relative;
+      overflow: hidden;
+    }
+    .meter-center {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      width: 2px;
+      height: 100%;
+      background: #4db6ac;
+    }
+    #gaze-meter-dot {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ff5722;
+      border: 2px solid #fff;
+      transform: translate(-50%, -50%);
+      transition: left 0.04s linear;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+    .hud-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mini-btn {
+      padding: 6px 11px;
+      font-size: 13px;
+      font-weight: bold;
+      border: none;
+      border-radius: 14px;
+      color: #fff;
+      background: #607d8b;
+      cursor: pointer;
+    }
+    .mini-btn.orange { background: #e67e22; }
+    .mini-btn.teal { background: #00796b; }
+    .mini-btn:active { transform: scale(0.95); }
+
+    /* ゲーム画面ラップ */
+    #game-container {
+      position: relative;
+      width: 100%;
+      max-width: 800px;
+      margin: 0 auto;
+      border: 6px solid #00796b;
+      border-radius: 20px;
+      background: linear-gradient(to bottom, #81d4fa, #e1f5fe);
+      overflow: hidden;
+      box-shadow: 0 10px 20px rgba(0,0,0,0.15);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 800 / 500;
+      background: transparent;
+    }
+
+    /* オーバーレイ画面 */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      background: rgba(255, 255, 255, 0.90);
+      overflow-y: auto;
+    }
+    .setup-panel {
+      width: min(640px, 96%);
+      background: #f4fbfb;
+      border: 2px solid #b2dfdb;
+      border-radius: 16px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      text-align: left;
+    }
+    .setup-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px 16px;
+      font-size: 14px;
+    }
+    .setup-item label {
+      display: block;
+      font-weight: bold;
+      color: #004d40;
+      margin-bottom: 4px;
+    }
+    .setup-item select, .setup-item input[type="range"] {
+      width: 100%;
+      font-size: 15px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      border: 1px solid #80cbc4;
+      background: #fff;
+    }
+    .setup-item input[type="range"] { padding: 0; }
+    .tip-text {
+      font-size: 12px;
+      color: #455a64;
+      margin: 8px 0 0;
+      line-height: 1.45;
+    }
+
+    .btn {
+      font-size: 24px;
+      font-weight: bold;
+      padding: 13px 38px;
+      background-color: #ff5722;
+      color: white;
+      border: none;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 5px 15px rgba(255,87,34,0.4);
+      transition: transform 0.1s;
+    }
+    .btn.sub {
+      font-size: 18px;
+      padding: 10px 26px;
+      background-color: #607d8b;
+      box-shadow: none;
+      margin-top: 10px;
+    }
+    .btn:active { transform: scale(0.95); }
+
+    #gameover-screen { display: none; background: rgba(255, 240, 240, 0.92); }
+    .score-text { font-size: 30px; font-weight: bold; color: #d84315; margin: 10px 0 18px; }
+
+    /* 右下のカメラ確認ミニモニター */
+    .camera-monitor {
+      position: fixed;
+      bottom: 12px;
+      right: 12px;
+      z-index: 1000;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .camera-monitor video {
+      width: 136px;
+      height: 102px;
+      border: 3px solid #00796b;
+      border-radius: 10px;
+      transform: scaleX(-1);
+      background-color: #000;
+      object-fit: cover;
+    }
+    .camera-status {
+      background: rgba(0,77,64,0.88);
+      color: white;
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: bold;
+    }
+    #cam-retry-btn {
+      display: none;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 10px;
+      border: none;
+      background: #00796b;
+      color: #fff;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    @media (max-width: 700px) {
+      .camera-monitor video { width: 96px; height: 72px; }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>👀 ぱくぱくフライト 🍓</h1>
+  <div id="subtitle">左右の視線でイチゴをキャッチ！</div>
+
+  <!-- 視線メーター・操作バー -->
+  <div id="hud-bar">
+    <div class="meter-box">
+      <span id="gaze-dir-label">👀 正面</span>
+      <div id="gaze-meter-wrap">
+        <div class="meter-center"></div>
+        <div id="gaze-meter-dot"></div>
+      </div>
+    </div>
+    <div class="hud-btns">
+      <button type="button" class="mini-btn" id="nudge-neg-btn">◀左寄り</button>
+      <button type="button" class="mini-btn orange" id="calib-btn">🎯 正面リセット</button>
+      <button type="button" class="mini-btn" id="nudge-pos-btn">右寄り▶</button>
+      <button type="button" class="mini-btn teal" id="pause-btn" style="display:none;">⏸ いちじていし</button>
+      <button type="button" class="mini-btn" id="home-btn" style="display:none;">🏠 設定へ</button>
+    </div>
+  </div>
+
+  <div id="game-container">
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+    <!-- スタート画面 -->
+    <div id="start-screen" class="overlay">
+      <div class="setup-panel">
+        <div class="setup-grid">
+          <div class="setup-item">
+            <label>操作モード</label>
+            <select id="control-mode">
+              <option value="horizontal" selected>左右の視線でよける（おすすめ・安定）</option>
+              <option value="vertical">上下の視線でとぶ（横スクロール）</option>
+            </select>
+          </div>
+          <div class="setup-item">
+            <label>ルール</label>
+            <select id="rule-mode">
+              <option value="life3" selected>ライフ3つ（ばくだん3回で終了）</option>
+              <option value="onehit">ばくだん1回でゲームオーバー</option>
+              <option value="nolimit">🍓 イチゴだけ（ばくだん無し）</option>
+            </select>
+          </div>
+          <div class="setup-item">
+            <label>スピード</label>
+            <select id="speed-mode">
+              <option value="slow" selected>ゆっくり（視線練習向け）</option>
+              <option value="normal">ふつう</option>
+              <option value="fast">はやい</option>
+            </select>
+          </div>
+          <div class="setup-item">
+            <label>視線の感度：<span id="sens-val">65</span>（大きいほど少しの動きで届く）</label>
+            <input type="range" id="sens-range" min="1" max="100" value="65">
+          </div>
+        </div>
+        <p class="tip-text">
+          💡 カメラが「🟢動作中」になったら正面を見て<b>「🎯 正面リセット」</b>を押してからスタートすると精度が上がります。<br>
+          ⌨️ キーボードの矢印キー（←→／↑↓）でもテスト操作できます。
+        </p>
+      </div>
+      <button type="button" class="btn" id="start-btn">ゲームをはじめる</button>
+    </div>
+
+    <!-- ゲームオーバー画面 -->
+    <div id="gameover-screen" class="overlay">
+      <h2 style="font-size: 42px; color: #d84315; margin: 0;">💥 ゲームオーバー</h2>
+      <div id="final-score" class="score-text">スコア：0 点</div>
+      <button type="button" class="btn" id="restart-btn">もういちど遊ぶ</button>
+      <button type="button" class="btn sub" id="back-setup-btn">設定にもどる</button>
+    </div>
+  </div>
+
+  <!-- 右下のカメラ確認ミニモニター -->
+  <div class="camera-monitor">
+    <div id="camera-status" class="camera-status">🔄 カメラ準備中...</div>
+    <button type="button" id="cam-retry-btn">📷 カメラを再起動</button>
+    <video id="webcam" autoplay playsinline muted></video>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const canvas = $("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // ゲーム状態と設定
+    let gameState = "START"; // START, PLAYING, GAMEOVER
+    let isPaused = false;
+    let controlMode = "horizontal";
+    let ruleMode = "life3";
+    let speedMode = "slow";
+    let sensitivity = 65;
+
+    let score = 0;
+    let lives = 3;
+    let invulnTimer = 0;
+    let eatTimer = 0;
+    let spawnTimer = 0;
+
+    // 視線トラッキング用変数
+    let hasFace = false;
+    let hasCalibrated = false;
+    let latestRawX = 0;
+    let latestRawY = 0;
+    let centerX = 0;
+    let centerY = 0;
+    let smoothedEyeY = 0; // まばたき時に直前値を保持する用
+    let gazeNorm = 0;     // -1（左/上）〜 0（正面）〜 +1（右/下）
+
+    // キーボード操作バックアップ
+    const keys = { left: false, right: false, up: false, down: false };
+
+    // プレイヤー（ぱくぱく君）
+    const player = {
+      x: 400,
+      y: 415,
+      radius: 28,
+      angle: -Math.PI / 2
+    };
+
+    let items = [];
+    let obstacles = [];
+    let popups = [];
+
+    // 効果音（Web Audio API）
+    let audioCtx = null;
+    function ensureAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+    function playTone(freq, type, duration, vol = 0.12) {
+      try {
+        ensureAudio();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.005, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    // 設定UI連携
+    function syncModeUI() {
+      controlMode = $("control-mode").value;
+      if (controlMode === "horizontal") {
+        $("subtitle").textContent = "左右の視線でイチゴをキャッチ！";
+        $("nudge-neg-btn").textContent = "◀左寄り";
+        $("nudge-pos-btn").textContent = "右寄り▶";
+        player.x = canvas.width / 2;
+        player.y = canvas.height - 85;
+        player.angle = -Math.PI / 2;
+      } else {
+        $("subtitle").textContent = "上下の視線で飛んでイチゴをキャッチ！";
+        $("nudge-neg-btn").textContent = "▲上寄り";
+        $("nudge-pos-btn").textContent = "下寄り▼";
+        player.x = 150;
+        player.y = canvas.height / 2;
+        player.angle = 0;
+      }
+    }
+    $("control-mode").addEventListener("change", syncModeUI);
+    $("rule-mode").addEventListener("change", e => ruleMode = e.target.value);
+    $("speed-mode").addEventListener("change", e => speedMode = e.target.value);
+    $("sens-range").addEventListener("input", e => {
+      sensitivity = parseInt(e.target.value, 10);
+      $("sens-val").textContent = sensitivity;
+    });
+
+    // 正面リセット・微調整
+    function calibrateCenter() {
+      centerX = latestRawX;
+      centerY = latestRawY;
+      hasCalibrated = true;
+      playTone(660, "sine", 0.08, 0.08);
+    }
+    $("calib-btn").addEventListener("click", calibrateCenter);
+
+    $("nudge-neg-btn").addEventListener("click", () => {
+      hasCalibrated = true;
+      if (controlMode === "horizontal") {
+        centerX -= 0.008; // 左へ移動補正
+      } else {
+        centerY += 0.008; // 上へ移動補正
+      }
+    });
+    $("nudge-pos-btn").addEventListener("click", () => {
+      hasCalibrated = true;
+      if (controlMode === "horizontal") {
+        centerX += 0.008; // 右へ移動補正
+      } else {
+        centerY -= 0.008; // 下へ移動補正
+      }
+    });
+
+    // 一時停止・設定へ戻る
+    function setPaused(val) {
+      isPaused = val;
+      $("pause-btn").textContent = isPaused ? "▶ さいかい" : "⏸ いちじていし";
+    }
+    $("pause-btn").addEventListener("click", () => setPaused(!isPaused));
+
+    function goToSetup() {
+      gameState = "START";
+      setPaused(false);
+      $("start-screen").style.display = "flex";
+      $("gameover-screen").style.display = "none";
+      $("pause-btn").style.display = "none";
+      $("home-btn").style.display = "none";
+      syncModeUI();
+    }
+    $("home-btn").addEventListener("click", goToSetup);
+    $("back-setup-btn").addEventListener("click", goToSetup);
+
+    // ゲーム開始
+    function startGame() {
+      ensureAudio();
+      controlMode = $("control-mode").value;
+      ruleMode = $("rule-mode").value;
+      speedMode = $("speed-mode").value;
+      syncModeUI();
+
+      gameState = "PLAYING";
+      setPaused(false);
+      score = 0;
+      lives = ruleMode === "life3" ? 3 : 1;
+      invulnTimer = 0;
+      eatTimer = 0;
+      spawnTimer = 0;
+      items = [];
+      obstacles = [];
+      popups = [];
+
+      if (!hasCalibrated && hasFace) {
+        centerX = latestRawX;
+        centerY = latestRawY;
+        hasCalibrated = true;
+      }
+
+      $("start-screen").style.display = "none";
+      $("gameover-screen").style.display = "none";
+      $("pause-btn").style.display = "inline-block";
+      $("home-btn").style.display = "inline-block";
+
+      playTone(523.25, "sine", 0.14);
+      setTimeout(() => playTone(659.25, "sine", 0.14), 100);
+      setTimeout(() => playTone(783.99, "sine", 0.28), 200);
+    }
+    $("start-btn").addEventListener("click", startGame);
+    $("restart-btn").addEventListener("click", startGame);
+
+    function getSpeedParams() {
+      if (speedMode === "slow")   return { itemSpd: 2.3, obsSpd: 2.8, interval: 100 };
+      if (speedMode === "fast")   return { itemSpd: 4.8, obsSpd: 5.8, interval: 58 };
+      return { itemSpd: 3.4, obsSpd: 4.2, interval: 80 };
+    }
+
+    // 視線スコアを -1〜+1 に正規化（不感帯つき）
+    function computeNormalizedGaze() {
+      if (controlMode === "horizontal") {
+        // キーボード優先
+        if (keys.left && !keys.right) return -1;
+        if (keys.right && !keys.left) return 1;
+        if (!hasFace) return 0;
+        const rangeX = 0.095 - (sensitivity - 1) * (0.075 / 99);
+        const diffX = latestRawX - centerX;
+        let norm = -diffX / rangeX; // diffX > 0 が画面の左(-1)
+        if (Math.abs(norm) < 0.08) norm = 0;
+        return Math.max(-1, Math.min(1, norm));
+      } else {
+        if (keys.up && !keys.down) return -1;
+        if (keys.down && !keys.up) return 1;
+        if (!hasFace) return 0;
+        const rangeY = 0.080 - (sensitivity - 1) * (0.060 / 99);
+        const diffY = latestRawY - centerY;
+        let norm = diffY / rangeY; // diffY < 0 が画面の上(-1)
+        if (Math.abs(norm) < 0.08) norm = 0;
+        return Math.max(-1, Math.min(1, norm));
+      }
+    }
+
+    function updateMeterUI(norm) {
+      const dotPos = 50 + norm * 45;
+      $("gaze-meter-dot").style.left = `${dotPos}%`;
+      if (!hasFace && !keys.left && !keys.right && !keys.up && !keys.down) {
+        $("gaze-dir-label").textContent = "👤 顔なし";
+        return;
+      }
+      if (controlMode === "horizontal") {
+        if (norm < -0.22)      $("gaze-dir-label").textContent = "👈 左を見ています";
+        else if (norm > 0.22)  $("gaze-dir-label").textContent = "👉 右を見ています";
+        else                   $("gaze-dir-label").textContent = "👀 正面";
+      } else {
+        if (norm < -0.22)      $("gaze-dir-label").textContent = "👆 上を見ています";
+        else if (norm > 0.22)  $("gaze-dir-label").textContent = "👇 下を見ています";
+        else                   $("gaze-dir-label").textContent = "👀 正面";
+      }
+    }
+
+    function triggerGameOver() {
+      gameState = "GAMEOVER";
+      $("pause-btn").style.display = "none";
+      $("home-btn").style.display = "none";
+      playTone(150, "sawtooth", 0.5, 0.16);
+      $("final-score").textContent = `スコア：${score} 点`;
+      $("gameover-screen").style.display = "flex";
+    }
+
+    // メインゲームループ
+    function gameLoop() {
+      const targetNorm = computeNormalizedGaze();
+      // スムージングで震えを防止
+      gazeNorm = gazeNorm * 0.78 + targetNorm * 0.22;
+      updateMeterUI(gazeNorm);
+
+      updateData();
+      drawScreen();
+      requestAnimationFrame(gameLoop);
+    }
+
+    function updateData() {
+      if (gameState !== "PLAYING" || isPaused) return;
+
+      if (invulnTimer > 0) invulnTimer--;
+      if (eatTimer > 0) eatTimer--;
+
+      // 視線に合わせてぱくぱく君を滑らかに移動
+      const pad = 52;
+      if (controlMode === "horizontal") {
+        const usableW = canvas.width - pad * 2;
+        const targetX = pad + ((gazeNorm + 1) / 2) * usableW;
+        const dxMove = targetX - player.x;
+        player.x += dxMove * 0.18;
+        player.y = canvas.height - 85;
+        // 移動方向に少しだけ傾けて生き生きさせる
+        player.angle = -Math.PI / 2 + Math.max(-0.4, Math.min(0.4, dxMove * 0.015));
+      } else {
+        const usableH = canvas.height - pad * 2;
+        const targetY = pad + ((gazeNorm + 1) / 2) * usableH;
+        const dyMove = targetY - player.y;
+        player.y += dyMove * 0.18;
+        player.x = 150;
+        player.angle = Math.max(-0.4, Math.min(0.4, dyMove * 0.015));
+      }
+
+      // イチゴ・爆弾の出現
+      const spd = getSpeedParams();
+      spawnTimer++;
+      if (spawnTimer >= spd.interval) {
+        spawnTimer = 0;
+        const isBomb = ruleMode !== "nolimit" && Math.random() < 0.36;
+        if (controlMode === "horizontal") {
+          const laneX = Math.random() * (canvas.width - 140) + 70;
+          if (isBomb) obstacles.push({ x: laneX, y: -30, radius: 22, emoji: "💣" });
+          else        items.push({ x: laneX, y: -30, radius: 21, emoji: "🍓" });
+        } else {
+          const laneY = Math.random() * (canvas.height - 120) + 60;
+          if (isBomb) obstacles.push({ x: canvas.width + 30, y: laneY, radius: 22, emoji: "💣" });
+          else        items.push({ x: canvas.width + 30, y: laneY, radius: 21, emoji: "🍓" });
+        }
+      }
+
+      // イチゴの移動と当たり判定
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (controlMode === "horizontal") it.y += spd.itemSpd;
+        else                                it.x -= spd.itemSpd;
+
+        const dist = Math.hypot(player.x - it.x, player.y - it.y);
+        if (dist < player.radius + it.radius) {
+          score += 10;
+          eatTimer = 20;
+          popups.push({ x: it.x, y: it.y, text: "+10", life: 36, color: "#d84315" });
+          playTone(880, "sine", 0.1, 0.11);
+          setTimeout(() => playTone(1174.66, "sine", 0.09, 0.09), 50);
+          items.splice(i, 1);
+        } else if (it.x < -50 || it.y > canvas.height + 50) {
+          items.splice(i, 1);
+        }
+      }
+
+      // 爆弾の移動と当たり判定
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const obs = obstacles[i];
+        if (controlMode === "horizontal") obs.y += spd.obsSpd;
+        else                                obs.x -= spd.obsSpd;
+
+        const dist = Math.hypot(player.x - obs.x, player.y - obs.y);
+        if (dist < player.radius + obs.radius - 4) {
+          if (invulnTimer <= 0) {
+            obstacles.splice(i, 1);
+            if (ruleMode === "onehit") {
+              triggerGameOver();
+              return;
+            } else {
+              lives--;
+              invulnTimer = 95;
+              popups.push({ x: player.x, y: player.y - 35, text: "ドン！", life: 40, color: "#c62828" });
+              playTone(180, "sawtooth", 0.35, 0.14);
+              if (lives <= 0) {
+                triggerGameOver();
+                return;
+              }
+            }
+          }
+        } else if (obs.x < -50 || obs.y > canvas.height + 50) {
+          obstacles.splice(i, 1);
+        }
+      }
+
+      // ポップアップ文字の更新
+      for (let i = popups.length - 1; i >= 0; i--) {
+        popups[i].y -= 1.2;
+        popups[i].life--;
+        if (popups[i].life <= 0) popups.splice(i, 1);
+      }
+    }
+
+    // 描画処理
+    function drawScreen() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 背景の雲
+      ctx.fillStyle = "rgba(255,255,255,0.4)";
+      ctx.font = "44px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("☁️", 160, 90);
+      ctx.fillText("☁️", 460, 140);
+      ctx.fillText("☁️", 680, 85);
+
+      // 移動ガイドライン（うっすら表示）
+      ctx.save();
+      ctx.strokeStyle = "rgba(0, 121, 107, 0.16)";
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath();
+      if (controlMode === "horizontal") {
+        ctx.moveTo(52, canvas.height - 85);
+        ctx.lineTo(canvas.width - 52, canvas.height - 85);
+      } else {
+        ctx.moveTo(150, 52);
+        ctx.lineTo(150, canvas.height - 52);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // アイテム（イチゴ）
+      items.forEach(item => {
+        ctx.font = `${item.radius * 2}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(item.emoji, item.x, item.y);
+      });
+
+      // 障害物（爆弾）
+      obstacles.forEach(obs => {
+        ctx.font = `${obs.radius * 2}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(obs.emoji, obs.x, obs.y);
+      });
+
+      // プレイヤー（ぱくぱく君）
+      const blinking = invulnTimer > 0 && Math.floor(invulnTimer / 6) % 2 === 0;
+      if (!blinking) {
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.rotate(player.angle);
+
+        // 体本体
+        ctx.fillStyle = "#ffeb3b";
+        ctx.beginPath();
+        ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = "#f57f17";
+        ctx.stroke();
+
+        // 目玉
+        ctx.fillStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(9, -10, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // ほっぺ
+        ctx.fillStyle = "rgba(255, 112, 67, 0.55)";
+        ctx.beginPath();
+        ctx.arc(2, 6, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 口（イチゴを食べた瞬間や大きく動かしているときにパクッ！）
+        const isMouthOpen = eatTimer > 0 || Math.abs(gazeNorm) > 0.35;
+        ctx.fillStyle = "#d84315";
+        ctx.beginPath();
+        if (isMouthOpen) {
+          ctx.moveTo(4, 0);
+          ctx.lineTo(player.radius + 4, -14);
+          ctx.lineTo(player.radius + 4, 15);
+        } else {
+          ctx.moveTo(7, -3);
+          ctx.lineTo(player.radius + 1, 0);
+          ctx.lineTo(7, 5);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // ポップアップ文字
+      popups.forEach(p => {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life / 36);
+        ctx.font = "bold 28px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = p.color;
+        ctx.fillText(p.text, p.x, p.y);
+        ctx.restore();
+      });
+
+      // スコア＆ライフ表示
+      ctx.fillStyle = "#004d40";
+      ctx.font = "bold 26px sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(`🏆 スコア: ${score}`, 20, 18);
+
+      if (ruleMode === "life3" && gameState === "PLAYING") {
+        ctx.font = "26px sans-serif";
+        ctx.textAlign = "right";
+        const hearts = "❤️".repeat(Math.max(0, lives)) + "🤍".repeat(Math.max(0, 3 - lives));
+        ctx.fillText(hearts, canvas.width - 20, 18);
+      }
+
+      if (isPaused && gameState === "PLAYING") {
+        ctx.fillStyle = "rgba(0, 77, 64, 0.35)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 46px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("いちじていし中", canvas.width / 2, canvas.height / 2);
+      }
+    }
+
+    // =================================================================
+    // 視線検出（MediaPipe Face Mesh）
+    // =================================================================
+    const videoElement = $("webcam");
+    const statusElement = $("camera-status");
+    const retryBtn = $("cam-retry-btn");
+    let cameraObj = null;
+
+    function onResults(results) {
+      if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+        hasFace = false;
+        statusElement.textContent = "👤 顔を映してね";
+        statusElement.style.backgroundColor = "rgba(244, 67, 54, 0.88)";
+        return;
+      }
+
+      hasFace = true;
+      statusElement.textContent = "🟢 カメラ動作中";
+      statusElement.style.backgroundColor = "rgba(76, 175, 80, 0.90)";
+
+      const lm = results.multiFaceLandmarks[0];
+
+      // --- 左右の視線スコア（虹彩＋顔の横向き） ---
+      const rEyeW = Math.max(lm[133].x - lm[33].x, 0.005);
+      const lEyeW = Math.max(lm[263].x - lm[362].x, 0.005);
+      const rightEyeRatioX = (lm[468].x - lm[33].x) / rEyeW;
+      const leftEyeRatioX  = (lm[473].x - lm[362].x) / lEyeW;
+      const eyeScoreX = ((rightEyeRatioX + leftEyeRatioX) / 2) - 0.5;
+
+      const faceWidth = Math.max(lm[454].x - lm[234].x, 0.01);
+      const noseRatioX = (lm[1].x - lm[234].x) / faceWidth;
+      const headScoreX = (noseRatioX - 0.5) * 0.75;
+      const rawX = eyeScoreX * 1.15 + headScoreX;
+
+      // --- 上下の視線スコア（虹彩＋顔の上下傾き・まばたきガードつき） ---
+      const faceHeight = Math.max(lm[152].y - lm[10].y, 0.01);
+      const rEyeH = Math.max(lm[145].y - lm[159].y, 0.001);
+      const lEyeH = Math.max(lm[374].y - lm[386].y, 0.001);
+      const avgOpenRatio = ((rEyeH + lEyeH) / 2) / faceHeight;
+      if (avgOpenRatio > 0.012) {
+        const rightEyeRatioY = (lm[468].y - lm[159].y) / Math.max(rEyeH, 0.005);
+        const leftEyeRatioY  = (lm[473].y - lm[386].y) / Math.max(lEyeH, 0.005);
+        smoothedEyeY = ((rightEyeRatioY + leftEyeRatioY) / 2) - 0.5;
+      }
+      const noseRatioY = (lm[1].y - lm[10].y) / faceHeight;
+      const headScoreY = (noseRatioY - 0.5) * 1.5;
+      const rawY = smoothedEyeY * 0.6 + headScoreY;
+
+      // ローパスフィルタで安定化
+      latestRawX = latestRawX * 0.5 + rawX * 0.5;
+      latestRawY = latestRawY * 0.5 + rawY * 0.5;
+
+      if (!hasCalibrated) {
+        centerX = latestRawX;
+        centerY = latestRawY;
+        hasCalibrated = true;
+      }
+    }
+
+    const faceMesh = new FaceMesh({
+      locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+    });
+    faceMesh.setOptions({
+      maxNumFaces: 1,
+      refineLandmarks: true,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+    faceMesh.onResults(onResults);
+
+    function startCamera() {
+      retryBtn.style.display = "none";
+      statusElement.textContent = "🔄 カメラ準備中...";
+      statusElement.style.backgroundColor = "rgba(0,77,64,0.88)";
+      cameraObj = new Camera(videoElement, {
+        onFrame: async () => {
+          await faceMesh.send({ image: videoElement });
+        },
+        width: 320,
+        height: 240
+      });
+      cameraObj.start().catch(() => {
+        statusElement.textContent = "❌ カメラを許可してね";
+        statusElement.style.backgroundColor = "rgba(244, 67, 54, 0.88)";
+        retryBtn.style.display = "inline-block";
+      });
+    }
+    retryBtn.addEventListener("click", startCamera);
+    startCamera();
+
+    // キーボード操作（テスト・バックアップ）
+    window.addEventListener("keydown", e => {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) e.preventDefault();
+      if (e.key === "ArrowLeft")  keys.left = true;
+      if (e.key === "ArrowRight") keys.right = true;
+      if (e.key === "ArrowUp")    keys.up = true;
+      if (e.key === "ArrowDown")  keys.down = true;
+    });
+    window.addEventListener("keyup", e => {
+      if (e.key === "ArrowLeft")  keys.left = false;
+      if (e.key === "ArrowRight") keys.right = false;
+      if (e.key === "ArrowUp")    keys.up = false;
+      if (e.key === "ArrowDown")  keys.down = false;
+    });
+
+    syncModeUI();
+    gameLoop();
+  </script>
+</body>
+</html>
